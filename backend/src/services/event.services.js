@@ -6,88 +6,98 @@ const { normalizeValue } = require('../utils/normalizeDomains');
 // FUNCIONES AUXILIARES Y LÓGICA DE NEGOCIO
 // ============================================================================
 
+const EVENTOS_BLOCKLIST = ['domain', 'keyword', 'regex'];
+
 /**
- * Evalúa si un evento registrado se considera crítico para la vista del tutor.
- * @param {string} eventType Tipo de evento ('domain', 'uninstall_attempt', etc.)
- * @param {string|null} actionSlug Acción asociada ('block', 'alert', 'allow', etc.)
- * @returns {boolean} True si el evento es de carácter crítico.
+ * Única fuente de verdad para severidad, generación de alerta y criticidad.
+ * - Eventos de blocklist: dependen de la acción resuelta ('block', 'alert', 'log_only').
+ * - Eventos fuera de blocklist: dependen del tipo de evento de seguridad/sistema.
+ * @param {{ eventType: string, actionSlug?: string|null }} params
+ * @returns {{ severity: 'critical' | 'warning' | 'info' | null, shouldAlert: boolean, isCritical: boolean }}
  */
-const esCritico = (eventType, actionSlug = null) => {
-  if (actionSlug === 'block') {
-    return true;
+const evaluarEvento = ({ eventType, actionSlug = null }) => {
+  if (EVENTOS_BLOCKLIST.includes(eventType)) {
+    if (actionSlug === 'block') {
+      return { severity: 'critical', shouldAlert: true, isCritical: true };
+    }
+    if (actionSlug === 'alert') {
+      return { severity: 'warning', shouldAlert: true, isCritical: false };
+    }
+    // 'log_only' o sin acción: solo queda registrado en protection_events
+    return { severity: null, shouldAlert: false, isCritical: false };
   }
 
-  const eventosSeguridadCriticos = [
-    'uninstall_attempt',
-    'app_install_attempt',
-    'domain',
-    'os_permission_change'
-  ];
-
-  return eventosSeguridadCriticos.includes(eventType);
-};
-
-/**
- * Determina el nivel de severidad asignado para la tabla 'alerts'.
- * @param {string} tipoEvento Tipo de evento registrado.
- * @returns {'critical' | 'warning' | 'info'} Nivel de severidad para el ENUM de BD.
- */
-const obtenerSeveridad = (tipoEvento) => {
-  switch (tipoEvento) {
-    case 'system_blocklist':
+  switch (eventType) {
     case 'uninstall_attempt':
-      return 'critical';
     case 'app_install_attempt':
     case 'os_permission_change':
-      return 'warning';
+      return { severity: 'critical', shouldAlert: true, isCritical: true };
+    case 'score_exceeded':
+      return { severity: 'warning', shouldAlert: true, isCritical: false };
     default:
-      return 'info';
+      return { severity: 'info', shouldAlert: false, isCritical: false };
   }
 };
 
 /**
- * Construye los textos descriptivos para las notificaciones y mensajes de alerta.
+ * Construye los textos descriptivos para las notificaciones push.
  * @param {string} tipoEvento Identificador del evento.
  * @param {string} aliasDispositivo Nombre descriptivo del dispositivo del menor.
- * @param {string|null} valorAsociado Dirección web o valor asociado (si aplica).
- * @returns {{title: string, body: string}}
+ * @param {string|null} valorAsociado Dirección web, app, permiso o valor asociado.
+ * @param {'critical' | 'warning' | 'info'} severidad Severidad asignada a la alerta.
+ * @returns {{ title: string, body: string }}
  */
-const construirMensajeNotificacion = (tipoEvento, aliasDispositivo, valorAsociado) => {
+const construirMensajeNotificacion = (tipoEvento, aliasDispositivo, valorAsociado, severidad = 'warning') => {
+  const prefijo = severidad === 'critical' ? '🚨 Alerta Crítica' : '⚠️ Alerta';
+
   switch (tipoEvento) {
-    case 'lotba':
     case 'domain':
       return {
-        title: `🚨 Alerta de Apuestas en ${aliasDispositivo}`,
-        body: `Se detectó e interrumpió un intento de acceso a sitio restringido${valorAsociado ? `: ${valorAsociado}` : '.'}`
+        title: `${prefijo} de Dominio en ${aliasDispositivo}`,
+        body: `Se detectó un evento sobre dominio${valorAsociado ? `: ${valorAsociado}` : '.'}`
+      };
+    case 'keyword':
+    case 'regex':
+      return {
+        title: `${prefijo} de Contenido en ${aliasDispositivo}`,
+        body: `Se detectó un evento de contenido restringido${valorAsociado ? `: ${valorAsociado}` : '.'}`
       };
     case 'uninstall_attempt':
       return {
-        title: `⚠️ Intento de Desinstalación`,
-        body: `Se intentó desinstalar la app de protección en el dispositivo de ${aliasDispositivo}.`
+        title: `🚨 Intento de Desinstalación en ${aliasDispositivo}`,
+        body: `Se intentó desinstalar la app de protección en ${aliasDispositivo}.`
+      };
+    case 'app_install_attempt':
+      return {
+        title: `🚨 Intento de Instalación de App en ${aliasDispositivo}`,
+        body: `Se detectó un intento de instalar una aplicación${valorAsociado ? `: ${valorAsociado}` : ` en ${aliasDispositivo}`}.`
+      };
+    case 'os_permission_change':
+      return {
+        title: `🚨 Cambio de Permisos en ${aliasDispositivo}`,
+        body: `Se detectó un cambio en los permisos${valorAsociado ? ` (${valorAsociado})` : ''} en ${aliasDispositivo}.`
       };
     case 'score_exceeded':
       return {
-        title: `🔴 Umbral de Riesgo Excedido`,
+        title: `⚠️ Umbral de Riesgo Excedido en ${aliasDispositivo}`,
         body: `El nivel de riesgo acumulado en ${aliasDispositivo} superó el límite permitido.`
       };
     default:
       return {
         title: `🔔 Alerta de Protección en ${aliasDispositivo}`,
-        body: `Se registró un evento de tipo: ${tipoEvento}`
+        body: `Se registró un evento de protección${valorAsociado ? `: ${valorAsociado}` : ` de tipo: ${tipoEvento}`}.`
       };
   }
 };
 
 /**
- * Consulta tokens Push activos del tutor y despacha notificaciones asincrónicas.
+ * Consulta tokens Push activos del tutor y despacha notificaciones asincrónicas
+ * cuando el evento efectivamente generó una alerta.
  * @param {Object} evento Objeto de evento registrado en BD.
- * @param {string} deviceId UUID interno del dispositivo en la base de datos.
+ * @param {string} deviceId ID interno del dispositivo en la base de datos.
+ * @param {'critical' | 'warning' | 'info'} severidad Severidad de la alerta creada.
  */
-const procesarAlertaSiCorresponde = async (evento, deviceId) => {
-  if (!esCritico(evento.event_type)) {
-    return null;
-  }
-
+const procesarAlertaSiCorresponde = async (evento, deviceId, severidad) => {
   const query = `
     SELECT us.push_token, d.alias_name
     FROM devices d
@@ -100,27 +110,30 @@ const procesarAlertaSiCorresponde = async (evento, deviceId) => {
   const result = await db.query(query, [deviceId]);
 
   if (result.rows.length === 0) {
-    //console.log('[ALERTA PUSH] No se encontraron sesiones activas con push_token para deviceId:', deviceId);
     return null;
   }
 
   const aliasDispositivo = result.rows[0].alias_name || 'Dispositivo Protegido';
-  const { title, body } = construirMensajeNotificacion(evento.event_type, aliasDispositivo, evento.value);
+  const { title, body } = construirMensajeNotificacion(
+    evento.event_type,
+    aliasDispositivo,
+    evento.value,
+    severidad
+  );
 
   const notificacionesEnviadas = [];
   for (const row of result.rows) {
-    //console.log('[ALERTA PUSH] Intentando enviar push a token:', row.push_token);
     const response = await notificationService.enviarNotificacion(row.push_token, {
       title,
       body,
       data: {
         eventId: evento.id,
-        deviceId: deviceId,
+        deviceId,
         tipoEvento: evento.event_type,
+        severity: severidad,
         eventTime: evento.event_time
       }
     });
-    //console.log('[ALERTA PUSH] Respuesta de enviarNotificacion:', JSON.stringify(response));
     notificacionesEnviadas.push(response);
   }
 
@@ -154,24 +167,41 @@ const createSingleEvent = async (eventData) => {
 
     let categoryId = null;
     let actionId = null;
+    let resolvedActionSlug = null;
 
     // 3. Determinar si el evento requiere búsqueda en blocklists
-    const requiresBlocklistCheck = ['domain', 'keyword', 'regex'].includes(event_type);
+    const requiresBlocklistCheck = EVENTOS_BLOCKLIST.includes(event_type);
 
     if (requiresBlocklistCheck) {
       const ruleQuery = `
-        SELECT category_id, action_id FROM system_blocklist 
+        SELECT category_id, action_id FROM system_blocklist
         WHERE active = true AND rule_type = $1 AND value = $2
         UNION
-        SELECT category_id, action_id FROM custom_blocklist 
+        SELECT category_id, action_id FROM custom_blocklist
         WHERE active = true AND rule_type = $1 AND value = $2
+          AND id_user = (
+            SELECT id_user FROM devices WHERE id = $3
+          )
         LIMIT 1;
       `;
-      const ruleResult = await client.query(ruleQuery, [event_type, normalizedValue]);
+
+      const ruleResult = await client.query(ruleQuery, [
+        event_type,
+        normalizedValue,
+        device.id
+      ]);
 
       if (ruleResult.rows.length > 0) {
         categoryId = ruleResult.rows[0].category_id;
         actionId = ruleResult.rows[0].action_id;
+      }
+
+      if (actionId) {
+        const actionDetails = await client.query(
+          'SELECT slug FROM actions WHERE id = $1',
+          [actionId]
+        );
+        resolvedActionSlug = actionDetails.rows[0]?.slug || null;
       }
     }
 
@@ -209,71 +239,63 @@ const createSingleEvent = async (eventData) => {
       createdEvent = existingEventRes.rows[0];
     }
 
-    // 5. Gestión de Alertas
+    // 5. Gestión de Alertas mediante criterio unificado
     let createdAlert = null;
-    let severity = 'info';
-    let message = '';
 
     if (isNewEvent) {
-      let shouldAlert = false;
+      const { severity, shouldAlert } = evaluarEvento({
+        eventType: event_type,
+        actionSlug: resolvedActionSlug
+      });
 
-      if (requiresBlocklistCheck && actionId) {
-        const actionDetails = await client.query('SELECT slug FROM actions WHERE id = $1', [actionId]);
-        const actionSlug = actionDetails.rows[0]?.slug;
+      if (shouldAlert && severity) {
+        const message = requiresBlocklistCheck
+          ? `Infracción detectada (${event_type}) en ${normalizedValue} para el dispositivo ${device.alias_name}`
+          : `Alerta de seguridad (${event_type}) en el dispositivo ${device.alias_name}${normalizedValue ? `: ${normalizedValue}` : ''}`;
 
-        if (actionSlug === 'block' || actionSlug === 'alert') {
-          shouldAlert = true;
-          severity = actionSlug === 'block' ? 'critical' : 'warning';
-          message = `Infracción detectada (${event_type}) en ${normalizedValue} para el dispositivo ${device.alias_name}`;
-        }
-      } else if (!requiresBlocklistCheck) {
-        shouldAlert = true;
-        severity = obtenerSeveridad(event_type);
-        message = `Alerta de seguridad (${event_type}) en el dispositivo ${device.alias_name}: ${normalizedValue}`;
-      }
-
-      if (shouldAlert) {
         const alertQuery = `
           INSERT INTO alerts (id_event, severity, message, read, alert_time)
           VALUES ($1, $2::enum_alert_severity, $3, false, $4)
           RETURNING *
         `;
-        
+
         const alertResult = await client.query(alertQuery, [
           createdEvent.id,
           severity,
           message,
           createdEvent.event_time
         ]);
-        
+
         createdAlert = alertResult.rows[0];
       }
     }
 
     // 6. Obtener nombres legibles para la respuesta
     let categoryName = null;
-    let actionSlug = null;
+    let actionSlug = resolvedActionSlug;
 
     if (createdEvent.category_id) {
-      const catRes = await client.query('SELECT name FROM categories WHERE id = $1', [createdEvent.category_id]);
+      const catRes = await client.query(
+        'SELECT name FROM categories WHERE id = $1',
+        [createdEvent.category_id]
+      );
       categoryName = catRes.rows[0]?.name || null;
     }
 
-    if (createdEvent.action_id) {
-      const actRes = await client.query('SELECT slug FROM actions WHERE id = $1', [createdEvent.action_id]);
+    if (!actionSlug && createdEvent.action_id) {
+      const actRes = await client.query(
+        'SELECT slug FROM actions WHERE id = $1',
+        [createdEvent.action_id]
+      );
       actionSlug = actRes.rows[0]?.slug || null;
     }
 
     await client.query('COMMIT');
 
     if (createdAlert) {
-      try {
-        procesarAlertaSiCorresponde(createdEvent, device.id).catch(err => {
-          console.error('[Push Notification Error]:', err.message);
-        });
-      } catch (pushErr) {
-        console.error('[Push Notification Sync Error]:', pushErr.message);
-      }
+      procesarAlertaSiCorresponde(createdEvent, device.id, createdAlert.severity).catch(err => {
+        console.error('[Push Notification Error]:', err.message);
+      });
     }
 
     return {
@@ -343,7 +365,10 @@ const getEventsByTutor = async (userId, filterDeviceId = null) => {
 
   return result.rows.map(event => ({
     ...event,
-    es_critico: esCritico(event.event_type, event.action)
+    es_critico: evaluarEvento({
+      eventType: event.event_type,
+      actionSlug: event.action
+    }).isCritical
   }));
 };
 
@@ -384,7 +409,7 @@ const markAlertAsRead = async (alertId, userId) => {
     UPDATE alerts a
     SET read = true
     FROM protection_events pe
-    JOIN devices d ON pe.id_device = d.id -- <--- CORREGIDO: id_device en lugar de idsw_device
+    JOIN devices d ON pe.id_device = d.id
     WHERE a.id_event = pe.id 
       AND a.id = $1 
       AND d.id_user = $2

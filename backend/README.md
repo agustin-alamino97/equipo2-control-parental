@@ -298,7 +298,7 @@ Registra un evento de actividad o intento de acceso bloqueado desde el dispositi
   {
     "device_uuid": "android-device-pairing-12345",
     "event_type": "domain",
-    "value": "https://www.bet365.com/index"
+    "value": "https://www.bet365.com/index",
   }
   ```
 * **Respuesta Exitosa (201)**:
@@ -394,14 +394,26 @@ Sincroniza la lista global de categorías de bloqueo predefinidas.
      "data": {
        "total": 2129,
        "domain": [
-        "bplay.org",
-        "betway.com",
+        {
+          "value": "bplay.org",
+          "action": "block"
+        },
+        {
+          "value": "betway.com",
+          "action": "block"
+        },
         ...
       ],
       "keyword": [],
       "regex": [
-        "^https?://(?:www\\.)?casino\\-x\\.com/en$",
-        "^https?://(?:www\\.)?casinobordeaux\\.com/\\?lang=en$",
+        {
+          "value": "^https?://(?:www\\.)?casino\\-x\\.com/en$",
+          "action": "block"
+        },
+        {
+          "value": "^https?://(?:www\\.)?casinobordeaux\\.com/\\?lang=en$",
+          "action": "block"
+        },
         ...
       ],
       "syncedAt": "2026-10-19T23:54:50.287Z"
@@ -414,7 +426,7 @@ Sincroniza la lista global de categorías de bloqueo predefinidas.
      "success": true,
      "status": "UP_TO_DATE",
      "current_version": 1,
-     "checksum": "6ba4cd8106123e8c5e607498b11eabe1",
+     "checksum": "fa8c1561ed64eee83a25b89e418af8ac",
      "syncedAt": "2026-10-23T23:02:09.403Z"
    }
   ```
@@ -435,25 +447,29 @@ Agrega o modifica una regla personalizada. Se dispara notificación Push silenci
 * **Query 
 * **Body (JSON)**:
   ```json
-  {
-    "value": "instagram.com",
-    "rule_type": "domain"
-  }
+    {
+      "value": "dinero",
+      "rule_type": "keyword",
+      "category_id": 2,
+      (opcional)"action_id": 3 (1='block',2='alert',3='log_only')
+      (si no se ingresa action_id, por defecto le asigna 'block' a **domain** y 'alert' a **keyword**)
+    }
   ```
   *(Tipos permitidos para `rule_type`: `"domain"` o `"keyword"`)*
 * **Respuesta Exitosa (200 / 201)**:
   ```json
-  {
-     "success": true,
-     "message": "Regla agregada o actualizada correctamente",
-     "data": {
-       "id": "c097d78f-09f2-44dd-a31e-ce95b4de2e7e",
-       "value": "http://instagram.com",
-       "rule_type": "domain",
-       "creation_time": "2026-10-23T23:08:06.104Z"
-     },
-     "notifiedDevicesCount": 1
-   }
+    {
+      "success": true,
+      "message": "Regla agregada o actualizada correctamente",
+      "data": {
+        "value": "dinero",
+        "rule_type": "keyword",
+        "action_id": 3,
+        "category_name": "Apuestas y Juegos de Azar",
+        "action_name": "Solo registrar",
+        "creation_time": "2026-11-29T13:36:36.450Z"
+      }
+    }
   ```
 
 #### B. Obtener Reglas Personalizadas del Tutor (Tutor)
@@ -537,22 +553,35 @@ Sincroniza las reglas personalizadas activas del tutor asociado al dispositivo.
 
   **1. Requiere actualización (Estado `RESET`):**
   ```json
-  {
-     "success": true,
-     "data": {
-       "status": "RESET",
-       "current_timestamp": 1792797782838,
-       "checksum": "38c54b3905da654071a415d62454d7dd",
-       "data": {
-         "total": 1,
-         "domain": [
-           "instagram.com"
-         ],
-         "keyword": [],
-         "syncedAt": "2026-10-23T23:28:25.151Z"
-       }
-     }
-   }
+    {
+      "success": true,
+      "data": {
+        "status": "RESET",
+        "current_timestamp": 1795959396450,
+        "checksum": "3d5f3bb01ced5276b6f5f7b8ddec1bce",
+        "data": {
+          "total": 8,
+          "domain": [
+            {
+              "value": "example.com",
+              "action": "block"
+            },
+            [...]
+          ],
+          "keyword": [
+            {
+              "value": "casino",
+              "action": "alert"
+            },
+            {
+              "value": "dinero",
+              "action": "log_only"
+            }
+          ],
+          "syncedAt": "2026-11-29T13:47:47.174Z"
+        }
+      }
+    }
   ```
 
   **2. Dispositivo al día (Estado `UP_TO_DATE`):**
@@ -562,7 +591,7 @@ Sincroniza las reglas personalizadas activas del tutor asociado al dispositivo.
      "data": {
        "status": "UP_TO_DATE",
        "current_timestamp": 1792797782838,
-       "checksum": "38c54b3905da654071a415d62454d7dd",
+       "checksum": "3d5f3bb01ced5276b6f5f7b8ddec1bce",
        "syncedAt": "2026-10-23T23:29:48.506Z"
      }
    }

@@ -5,15 +5,37 @@ const { normalizeValue } = require('../utils/normalizeDomains');
 // Constante unificada para el checksum de listas vacías
 const EMPTY_CHECKSUM = 'd41d8cd98f00b204e9800998ecf8427e';
 
+// Mapeo de acciones desde BBDD
+const ACTION_BY_ID = {
+  1: 'block',
+  2: 'alert',
+  3: 'log_only',
+};
+
+function mapAction(actionId, ruleType) {
+  const mapped = ACTION_BY_ID[Number(actionId)];
+  if (mapped) return mapped;
+
+  // Fallback por si algún registro no tiene action_id definido
+  return ruleType === 'keyword' ? 'alert' : 'block';
+}
+
 class SyncService {
   async getSystemRules({ clientVersion, clientChecksum }) {
-    // 1. Obtenemos el conteo, la versión máxima y el hash de contenido en una sola query optimizada
-    // Usamos md5() que viene nativo en PostgreSQL (no requiere extensiones como pgcrypto)
+    // 1. Obtenemos el conteo, la versión máxima y el hash de contenido (incluyendo acción)
     const metaQuery = await db.query(`
-    SELECT 
+      SELECT 
         COUNT(*)::int as total, 
         COALESCE(MAX(version_id), MAX(id), 0) as max_version,
-        COALESCE(md5(string_agg(value, ',' ORDER BY id ASC)), $1) as content_hash
+        COALESCE(
+          md5(
+            string_agg(
+              CONCAT_WS(':', rule_type, value, COALESCE(action_id::text, '0')),
+              ',' ORDER BY id ASC
+            )
+          ),
+          $1
+        ) as content_hash
       FROM system_blocklist 
       WHERE active = true
     `, [EMPTY_CHECKSUM]);
@@ -21,12 +43,12 @@ class SyncService {
     const { total, max_version, content_hash } = metaQuery.rows[0];
 
     const serverVersion = max_version;
-    const serverChecksum = content_hash; // El checksum ahora es un hash alfanumérico (ej: 'd41d8cd98f00b204e9800998ecf8427e')
+    const serverChecksum = content_hash;
 
     // 2. Doble verificación estricta: versión numérica y checksum de contenido deben coincidir
     const isUpToDate =
       Number(clientVersion) === serverVersion &&
-      clientChecksum === serverChecksum; // Comparación de strings exactos
+      clientChecksum === serverChecksum;
 
     if (isUpToDate) {
       return {
@@ -37,48 +59,41 @@ class SyncService {
       };
     }
 
-    // 3. Si difieren o es la primera sincronización -> Traemos la lista completa
+    // 3. Si difieren o es la primera sincronización -> Traemos la lista completa con acción
     const rulesResult = await db.query(
-      `SELECT value, rule_type FROM system_blocklist WHERE active = true`
+      `SELECT value, rule_type, action_id
+       FROM system_blocklist
+       WHERE active = true
+       ORDER BY id ASC`
     );
 
     const rules = rulesResult.rows;
 
-    const domain = rules.filter(item => item.rule_type === 'domain').map(item => item.value);
-    const keyword = rules.filter(item => item.rule_type === 'keyword').map(item => item.value);
-    const regex = rules.filter(item => item.rule_type === 'regex').map(item => item.value);
+    const domain = rules
+      .filter(item => item.rule_type === 'domain')
+      .map(item => ({
+        value: item.value,
+        action: mapAction(item.action_id, item.rule_type)
+      }));
+
+    const keyword = rules
+      .filter(item => item.rule_type === 'keyword')
+      .map(item => ({
+        value: item.value,
+        action: mapAction(item.action_id, item.rule_type)
+      }));
+
+    const regex = rules
+      .filter(item => item.rule_type === 'regex')
+      .map(item => ({
+        value: item.value,
+        action: mapAction(item.action_id, item.rule_type)
+      }));
 
     return {
       status: 'RESET',
-
-      /*
-       * IMPLEMENTACIÓN ORIGINAL - JIAN
-       *
-       * Los metadatos de sincronización estaban comentados,
-       * por lo que no se incluían en la respuesta RESET.
-       *
-       * //current_version: serverVersion,
-       * //checksum: serverChecksum,
-       */
-
-      /*
-       * MODIFICACIÓN - LUCÍA
-       * Fecha: 22/11/2026
-       *
-       * Se incorporan current_version y checksum a la
-       * respuesta RESET de la lista general de bloqueo.
-       *
-       * Motivo:
-       * Permitir que el frontend almacene la versión y el
-       * checksum de las reglas recibidas y los envíe en
-       * futuras solicitudes de sincronización.
-       *
-       * Esto permitirá identificar cuándo la lista ya
-       * está actualizada y evitar descargas innecesarias.
-       */
       current_version: serverVersion,
       checksum: serverChecksum,
-
       data: {
         total: rules.length,
         domain,
@@ -95,7 +110,7 @@ class SyncService {
    */
   async getCustomRulesForUser({ userId }) {
     const rulesResult = await db.query(
-      `SELECT id, value, rule_type, creation_time 
+      `SELECT id, value, rule_type, action_id, creation_time 
        FROM custom_blocklist 
        WHERE id_user = $1 AND active = true
        ORDER BY creation_time DESC`,
@@ -104,14 +119,23 @@ class SyncService {
 
     const rules = rulesResult.rows;
 
-    // Estructuramos por tipo pero incluyendo el id y el valor para la tabla del tutor
     const domain = rules
       .filter(item => item.rule_type === 'domain')
-      .map(item => ({ id: item.id, value: item.value }));
+      .map(item => ({
+        id: item.id,
+        value: item.value,
+        action_id: item.action_id,
+        action: mapAction(item.action_id, item.rule_type)
+      }));
 
     const keyword = rules
       .filter(item => item.rule_type === 'keyword')
-      .map(item => ({ id: item.id, value: item.value }));
+      .map(item => ({
+        id: item.id,
+        value: item.value,
+        action_id: item.action_id,
+        action: mapAction(item.action_id, item.rule_type)
+      }));
 
     const lastCreation = rules.length > 0 ? rules[0].creation_time : null;
 
@@ -128,7 +152,7 @@ class SyncService {
    * y dispara un Silent Push a todos sus dispositivos vinculados.
    */
   async addCustomRuleForUser({ userId, value, ruleType, categoryId, actionId }) {
-    const ALLOWED_TYPES = ['domain', 'keyword'];
+    const ALLOWED_TYPES = ['domain', 'keyword']; // o ['domain', 'keyword', 'regex'] si agregás regex
 
     if (!ALLOWED_TYPES.includes(ruleType)) {
       const error = new Error(`El tipo de regla '${ruleType}' no está permitido.`);
@@ -138,9 +162,9 @@ class SyncService {
 
     const cleanvalue = normalizeValue(ruleType, value);
 
-    // Valores por defecto si no llegan en el body (ajusta según tu criterio de negocio)
     const resolvedCategoryId = categoryId ?? 2; // 2: Apuestas y Juegos de Azar
-    const resolvedActionId = actionId ?? 1;     // 1: Bloquear
+    const defaultActionId = ruleType === 'keyword' ? 2 : 1; // keyword -> 2 (alert), domain/regex -> 1 (block)
+    const resolvedActionId = actionId ?? defaultActionId;
 
     try {
       const query = `
@@ -165,11 +189,11 @@ class SyncService {
       ]);
       const createdRule = result.rows[0];
 
-      // Buscamos las descripciones asociadas a category_id y action_id
       const detailQuery = `
         SELECT
           cb.value,
           cb.rule_type,
+          cb.action_id,
           c.name AS category_name,
           a.name AS action_name,
           cb.creation_time
@@ -183,10 +207,10 @@ class SyncService {
       const ruleData = detailResult.rows[0] || {
         value: createdRule.value,
         rule_type: createdRule.rule_type,
+        action_id: createdRule.action_id,
         creation_time: createdRule.creation_time
       };
 
-      // Disparar Silent Push
       await this._notifyDevices(userId, ruleData.creation_time);
 
       return {
@@ -207,8 +231,9 @@ class SyncService {
   /**
    * Actualiza una regla personalizada existente por su ID.
    */
-  async updateCustomRuleForUser({ userId, ruleId, value, ruleType }) {
+  async updateCustomRuleForUser({ userId, ruleId, value, ruleType, actionId }) {
     const ALLOWED_TYPES = ['domain', 'keyword'];
+    const ALLOWED_ACTIONS = [1, 2, 3];
 
     if (ruleType && !ALLOWED_TYPES.includes(ruleType)) {
       const error = new Error(`El tipo de regla '${ruleType}' no está permitido.`);
@@ -216,21 +241,28 @@ class SyncService {
       throw error;
     }
 
+    if (actionId !== undefined && actionId !== null && !ALLOWED_ACTIONS.includes(Number(actionId))) {
+      const error = new Error(`La acción '${actionId}' no es válida.`);
+      error.statusCode = 400;
+      throw error;
+    }
+
     const cleanValue = value ? normalizeValue(ruleType || 'domain', value) : null;
+    const resolvedActionId = actionId !== undefined && actionId !== null ? Number(actionId) : null;
 
     try {
-      // Actualizamos asegurando que la regla pertenezca al tutor autenticado
       const query = `
         UPDATE custom_blocklist
         SET 
           value = COALESCE($1, value),
           rule_type = COALESCE($2, rule_type),
+          action_id = COALESCE($3, action_id),
           creation_time = NOW()
-        WHERE id = $3 AND id_user = $4 AND active = true
-        RETURNING id, value, rule_type, creation_time;
+        WHERE id = $4 AND id_user = $5 AND active = true
+        RETURNING id, value, rule_type, action_id, creation_time;
       `;
 
-      const result = await db.query(query, [cleanValue, ruleType, ruleId, userId]);
+      const result = await db.query(query, [cleanValue, ruleType, resolvedActionId, ruleId, userId]);
 
       if (result.rows.length === 0) {
         const error = new Error('Regla no encontrada o no pertenece al usuario.');
@@ -240,23 +272,23 @@ class SyncService {
 
       const updatedRule = result.rows[0];
 
-      // Disparar Silent Push
       await this._notifyDevices(userId, updatedRule.creation_time);
 
       return {
         success: true,
         message: 'Regla actualizada correctamente',
-        data: updatedRule
+        data: {
+          ...updatedRule,
+          action: mapAction(updatedRule.action_id, updatedRule.rule_type)
+        }
       };
-
     } catch (dbError) {
-      // Código PostgreSQL para violación de unique constraint
       if (dbError.code === '23505') {
         const error = new Error('Ya existe otra regla registrada con ese mismo valor para este usuario.');
-        error.statusCode = 400; // Bad Request controlado
+        error.statusCode = 400;
         throw error;
       }
-      throw dbError; // Si es otro error de base de datos, lo dejamos propagar
+      throw dbError;
     }
   }
 
@@ -264,7 +296,6 @@ class SyncService {
    * Elimina (soft delete) una regla personalizada por su ID.
    */
   async deleteCustomRuleForUser({ userId, ruleId }) {
-    // Soft delete: cambiamos active a false y actualizamos el creation_time para invalidar cachés
     const query = `
       UPDATE custom_blocklist
       SET 
@@ -284,7 +315,6 @@ class SyncService {
 
     const deletedRule = result.rows[0];
 
-    // Disparar Silent Push
     await this._notifyDevices(userId, deletedRule.creation_time);
 
     return {
@@ -323,14 +353,10 @@ class SyncService {
     }
   }
 
-
   /**
    * Sincronización de reglas personalizadas para dispositivos protegidos.
-   * Valida la identidad del dispositivo (device_token + device_uuid) y aplica
-   * la doble verificación por timestamp, checksum y regla de seguridad de 7 días.
    */
   async getCustomRulesForDevice({ userId, clientTimestamp, clientChecksum }) {
-    // 1. PRE-CHEOUEO: Verificamos rápidamente si el tutor tiene reglas activas
     const countQuery = await db.query(
       `SELECT COUNT(*)::int as total FROM custom_blocklist WHERE id_user = $1 AND active = true`,
       [userId]
@@ -338,13 +364,13 @@ class SyncService {
 
     const totalRules = countQuery.rows[0].total;
 
-    // Si la lista está totalmente vacía, respondemos de inmediato sin tocar string_agg
     if (totalRules === 0) {
       const serverTimestamp = 0;
       const serverChecksum = EMPTY_CHECKSUM;
 
-      // Evaluamos si el cliente ya sabía que estaba vacío
-      const isUpToDate = Number(clientTimestamp) === serverTimestamp && clientChecksum === serverChecksum;
+      const isUpToDate =
+        Number(clientTimestamp) === serverTimestamp &&
+        clientChecksum === serverChecksum;
 
       if (isUpToDate) {
         return {
@@ -368,11 +394,19 @@ class SyncService {
       };
     }
 
-    // 2. Si hay reglas activas, obtenemos el timestamp y checksum de la lista actual
+    // Incluimos rule_type, value y action_id en el hash para detectar cambios en la acción
     const metaQuery = await db.query(
       `SELECT 
          MAX(creation_time) as last_created,
-         COALESCE(md5(string_agg(value, ',' ORDER BY id ASC)), $1) as content_hash
+         COALESCE(
+           md5(
+             string_agg(
+               CONCAT_WS(':', rule_type, value, COALESCE(action_id::text, '0')),
+               ',' ORDER BY id ASC
+             )
+           ),
+           $1
+         ) as content_hash
        FROM custom_blocklist 
        WHERE id_user = $2 AND active = true`,
       [EMPTY_CHECKSUM, userId]
@@ -384,7 +418,9 @@ class SyncService {
 
     const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
     const now = Date.now();
-    const isOlderThanSevenDays = clientTimestamp ? (now - Number(clientTimestamp)) > SEVEN_DAYS_MS : true;
+    const isOlderThanSevenDays = clientTimestamp
+      ? (now - Number(clientTimestamp)) > SEVEN_DAYS_MS
+      : true;
 
     const isUpToDate =
       !isOlderThanSevenDays &&
@@ -401,17 +437,28 @@ class SyncService {
     }
 
     const rulesResult = await db.query(
-      `SELECT value, rule_type 
-        FROM custom_blocklist 
-        WHERE id_user = $1 AND active = true`,
+      `SELECT value, rule_type, action_id
+       FROM custom_blocklist 
+       WHERE id_user = $1 AND active = true
+       ORDER BY id ASC`,
       [userId]
     );
 
     const rules = rulesResult.rows;
 
-    // Estandarizado a 'domain'
-    const domain = rules.filter(item => item.rule_type === 'domain').map(item => item.value);
-    const keyword = rules.filter(item => item.rule_type === 'keyword').map(item => item.value);
+    const domain = rules
+      .filter(item => item.rule_type === 'domain')
+      .map(item => ({
+        value: item.value,
+        action: mapAction(item.action_id, item.rule_type)
+      }));
+
+    const keyword = rules
+      .filter(item => item.rule_type === 'keyword')
+      .map(item => ({
+        value: item.value,
+        action: mapAction(item.action_id, item.rule_type)
+      }));
 
     return {
       status: 'RESET',
