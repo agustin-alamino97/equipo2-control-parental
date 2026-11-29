@@ -8,6 +8,31 @@ const { normalizeValue } = require('../utils/normalizeDomains');
 
 const EVENTOS_BLOCKLIST = ['domain', 'keyword', 'regex'];
 
+const ACTION_ID_POR_SLUG = {
+  block: 1,
+  alert: 2,
+  log_only: 3,
+};
+
+const ACTION_SLUG_POR_ID = {
+  1: 'block',
+  2: 'alert',
+  3: 'log_only',
+};
+
+const obtenerActionIdPorEvento = (eventType) => {
+  switch (eventType) {
+    case 'uninstall_attempt':
+    case 'app_install_attempt':
+    case 'os_permission_change':
+      return ACTION_ID_POR_SLUG.block; // 1 -> severity: 'critical'
+    case 'score_exceeded':
+      return ACTION_ID_POR_SLUG.alert; // 2 -> severity: 'warning'
+    default:
+      return null;
+  }
+};
+
 /**
  * Única fuente de verdad para severidad, generación de alerta y criticidad.
  * - Eventos de blocklist: dependen de la acción resuelta ('block', 'alert', 'log_only').
@@ -169,7 +194,7 @@ const createSingleEvent = async (eventData) => {
     let actionId = null;
     let resolvedActionSlug = null;
 
-    // 3. Determinar si el evento requiere búsqueda en blocklists
+    // 3. Determinar acción y categoría (blocklists o eventos del sistema)
     const requiresBlocklistCheck = EVENTOS_BLOCKLIST.includes(event_type);
 
     if (requiresBlocklistCheck) {
@@ -195,14 +220,16 @@ const createSingleEvent = async (eventData) => {
         categoryId = ruleResult.rows[0].category_id;
         actionId = ruleResult.rows[0].action_id;
       }
+    } else {
+      actionId = obtenerActionIdPorEvento(event_type);
+    }
 
-      if (actionId) {
-        const actionDetails = await client.query(
-          'SELECT slug FROM actions WHERE id = $1',
-          [actionId]
-        );
-        resolvedActionSlug = actionDetails.rows[0]?.slug || null;
-      }
+    if (actionId) {
+      const actionDetails = await client.query(
+        'SELECT slug FROM actions WHERE id = $1',
+        [actionId]
+      );
+      resolvedActionSlug = actionDetails.rows[0]?.slug || ACTION_SLUG_POR_ID[actionId] || null;
     }
 
     // 4. Registrar evento en la tabla 'protection_events' de forma idempotente
@@ -287,7 +314,7 @@ const createSingleEvent = async (eventData) => {
         'SELECT slug FROM actions WHERE id = $1',
         [createdEvent.action_id]
       );
-      actionSlug = actRes.rows[0]?.slug || null;
+      actionSlug = actRes.rows[0]?.slug || ACTION_SLUG_POR_ID[createdEvent.action_id] || null;
     }
 
     await client.query('COMMIT');
