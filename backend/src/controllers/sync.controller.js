@@ -76,13 +76,14 @@ class SyncController {
     try {
       const userId = req.user.id;
       const ruleId = req.params.id;
-      const { value, rule_type } = req.body;
+      const { value, rule_type, action_id, actionId } = req.body;
 
       const result = await syncService.updateCustomRuleForUser({
         userId,
         ruleId,
         value,
-        ruleType: rule_type
+        ruleType: rule_type,
+        actionId: action_id ?? actionId
       });
 
       return res.status(200).json(result);

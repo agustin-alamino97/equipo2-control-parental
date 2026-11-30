@@ -15,9 +15,24 @@ const ACTION_BY_ID = {
 function mapAction(actionId, ruleType) {
   const mapped = ACTION_BY_ID[Number(actionId)];
   if (mapped) return mapped;
-
+  
   // Fallback por si algún registro no tiene action_id definido
   return ruleType === 'keyword' ? 'alert' : 'block';
+}
+
+async function assertNotInSystemBlocklist({ ruleType, normalizedValue }) {
+  const systemRuleCheck = await db.query(
+    `SELECT id FROM system_blocklist
+    WHERE active = true AND rule_type = $1 AND value = $2
+    LIMIT 1`,
+    [ruleType, normalizedValue]
+  );
+
+  if (systemRuleCheck.rows.length > 0) {
+    const error = new Error('Esa regla ya existe en la lista general del sistema.');
+    error.statusCode = 400;
+    throw error;
+  }
 }
 
 class SyncService {
@@ -162,6 +177,9 @@ class SyncService {
 
     const cleanvalue = normalizeValue(ruleType, value);
 
+    // Verificar que no exista ya en la lista general del sistema
+    await assertNotInSystemBlocklist({ ruleType, normalizedValue: cleanvalue });
+
     const resolvedCategoryId = categoryId ?? 2; // 2: Apuestas y Juegos de Azar
     const defaultActionId = ruleType === 'keyword' ? 2 : 1; // keyword -> 2 (alert), domain/regex -> 1 (block)
     const resolvedActionId = actionId ?? defaultActionId;
@@ -247,7 +265,28 @@ class SyncService {
       throw error;
     }
 
-    const cleanValue = value ? normalizeValue(ruleType || 'domain', value) : null;
+    const existingRuleRes = await db.query(
+      `SELECT id, value, rule_type FROM custom_blocklist
+       WHERE id = $1 AND id_user = $2 AND active = true`,
+      [ruleId, userId]
+    );
+
+    if (existingRuleRes.rows.length === 0) {
+      const error = new Error('Regla no encontrada o no pertenece al usuario.');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const currentRule = existingRuleRes.rows[0];
+    const effectiveRuleType = ruleType || currentRule.rule_type;
+    const effectiveValue = value ? normalizeValue(effectiveRuleType, value) : currentRule.value;
+
+    await assertNotInSystemBlocklist({
+      ruleType: effectiveRuleType,
+      normalizedValue: effectiveValue
+    });
+
+    const cleanValue = value ? effectiveValue : null;
     const resolvedActionId = actionId !== undefined && actionId !== null ? Number(actionId) : null;
 
     try {
