@@ -319,6 +319,8 @@ Durante el desarrollo del MVP, el seguimiento cotidiano se hizo en las reuniones
 
 [Ver el backlog de BA Protege+ en Jira](https://baprotege.atlassian.net/jira/software/projects/SCRUM/boards/1/backlog)
 
+| [Planning semanal](docs/PLANNING_SEMANAL.md) | Objetivos por semana, avances y organización del equipo |
+
 ---
 
 ## 📖 Documentación
