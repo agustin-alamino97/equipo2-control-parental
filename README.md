@@ -1,4 +1,3 @@
-
 <div align="center">
 
 # 🛡️ BA Protege+
@@ -9,7 +8,7 @@
 
 **Innova Lab · Equipo 2 · 2026**
 
-[Funcionalidades](docs/FUNCIONALIDADES.md) · [Arquitectura](docs/ARQUITECTURA.md) · [Código fuente](#-estructura-del-repositorio)
+[Demo web](https://ba-protege-frontend.vercel.app/) · [Funcionalidades](docs/FUNCIONALIDADES.md) · [Arquitectura](docs/ARQUITECTURA.md) · [Código fuente](#-estructura-del-repositorio)
 
 </div>
 
@@ -45,13 +44,11 @@ BA Protege+ busca ofrecer una solución centralizada y extensible, con especial 
 | 🔔 Alertas | Centro de notificaciones y alertas persistidas |
 | 🔓 Desvinculación | Solicitud del responsable y confirmación técnica del dispositivo |
 
-**Para conocer el detalle de cada funcionalidad:** [Documentación funcional](docs/FUNCIONALIDADES.md).
+[Consultar la documentación funcional](docs/FUNCIONALIDADES.md).
 
 ---
 
 ## 🧩 ¿Cómo funciona BA Protege+?
-
-La solución diferencia dos perfiles:
 
 ### Responsable
 
@@ -109,30 +106,26 @@ flowchart LR
 
 La interfaz web permite representar al responsable y al dispositivo protegido mediante sesiones independientes.
 
-El backend administra la autenticación, la vinculación, las reglas, la sincronización y los eventos.
-
-La persistencia se realiza mediante PostgreSQL.
+El backend administra la autenticación, la vinculación, las reglas, la sincronización y los eventos. La persistencia se realiza mediante PostgreSQL.
 
 > [!IMPORTANT]
-> La demostración web utiliza servicios backend reales.
->
-> El bloqueo de navegación se representa mediante un simulador dentro de la aplicación. El MVP todavía no intercepta tráfico real de Android.
+> La demostración web utiliza servicios backend reales. El bloqueo de navegación se representa mediante un simulador dentro de la aplicación. La interceptación de tráfico real de Android queda para una etapa futura.
 
 ### Evolución hacia Android
 
-El proyecto contempla una arquitectura futura con componentes nativos para:
+El proyecto contempla una arquitectura futura con componentes nativos que permitan:
 
-- Filtrado real de navegación.
-- Sincronización de reglas locales.
-- Supervisión de conectividad.
-- Gestión de permisos.
-- Notificaciones móviles.
-- Desvinculación automática autorizada.
-- Evaluación de mecanismos de protección frente a desinstalación.
+- Filtrar la navegación.
+- Sincronizar reglas locales.
+- Supervisar la conectividad.
+- Gestionar permisos.
+- Enviar notificaciones móviles.
+- Automatizar la desvinculación autorizada.
+- Evaluar mecanismos de protección frente a desinstalación.
 
 La viabilidad de cada componente requiere desarrollo y validación en dispositivos físicos.
 
-**Ver:** [Arquitectura actual y arquitectura objetivo](docs/ARQUITECTURA.md).
+[Consultar la arquitectura actual y la propuesta para Android](docs/ARQUITECTURA.md).
 
 ---
 
@@ -166,14 +159,15 @@ equipo2-control-parental/
 │
 ├── docs/
 │   ├── FUNCIONALIDADES.md
-│   └── ARQUITECTURA.md
+│   ├── ARQUITECTURA.md
+│   ├── UX-UI/
+│   ├── QA/
+│   └── Data/
 │
 └── README.md
 ```
 
 La carpeta `docs/` concentra la documentación funcional y técnica.
-
-La documentación organizativa, las decisiones técnicas y las evidencias de QA se incorporarán de manera progresiva.
 
 ---
 
@@ -202,8 +196,6 @@ npm install
 
 Crear un archivo `.env` a partir de `.env_example`.
 
-Variables principales:
-
 | Variable | Descripción |
 |---|---|
 | `PORT` | Puerto de ejecución |
@@ -215,36 +207,36 @@ Variables principales:
 | `NOTIFICATION_PROVIDER` | Proveedor de notificaciones |
 | `ALLOWED_ORIGINS` | Orígenes habilitados por CORS |
 
-Iniciar la API:
+Para iniciar la API, ejecutar:
 
 ```bash
 npm start
 ```
 
 > [!CAUTION]
-> No publicar archivos `.env`, claves privadas, tokens reales ni credenciales de Supabase en el repositorio.
+> Mantener los archivos `.env`, las claves privadas, los tokens reales y las credenciales de Supabase fuera del repositorio.
 
 ### 3. Configurar el frontend
 
-Desde otra terminal:
+Abrir otra terminal en la raíz del repositorio y ejecutar:
 
 ```bash
 cd frontend
 npm install
 ```
 
-El cliente utiliza variables de entorno como:
+| Variable | Descripción |
+|---|---|
+| `EXPO_PUBLIC_API_URL` | Dirección del backend |
+| `EXPO_PUBLIC_API_KEY` | API Key del entorno correspondiente |
 
-- `EXPO_PUBLIC_API_URL`: dirección del backend.
-- `EXPO_PUBLIC_API_KEY`: API Key del entorno correspondiente.
-
-Iniciar Expo en modo web:
+Para iniciar Expo en modo web, ejecutar:
 
 ```bash
 npm run web
 ```
 
-También está disponible:
+También se puede iniciar Expo con:
 
 ```bash
 npm start
@@ -253,36 +245,30 @@ npm start
 La ejecución local requiere que las variables del frontend y backend correspondan al mismo entorno y que la API permita el origen utilizado.
 
 > [!NOTE]
-> La API se conecta a PostgreSQL. Tener el código no implica disponer automáticamente del acceso a la base de datos compartida.
+> Para usar la base de datos compartida se necesita acceso al entorno PostgreSQL correspondiente.
 
 ---
 
 ## 🧪 Demostración del MVP
 
-El entorno web permite validar los principales flujos de integración.
+**[Abrir la demo web de BA Protege+](https://ba-protege-frontend.vercel.app/)**
 
 ### Recorrido recomendado
 
 1. Abrir el modo responsable e iniciar sesión.
 2. Generar un PIN de vinculación.
-3. Abrir el modo protegido en un navegador independiente.
+3. Abrir el modo protegido en otro navegador o perfil para mantener las sesiones independientes.
 4. Ingresar el PIN antes de que transcurran diez minutos.
 5. Sincronizar las reglas.
 6. Probar la evaluación de un dominio.
 7. Consultar el evento desde el historial del responsable.
 8. Solicitar una desvinculación y comprobar el cambio de estado.
 
-Se recomienda utilizar dos navegadores o perfiles separados para evitar interferencias entre las sesiones de los dos roles.
-
-**Acceso a la demo:** incorporar aquí la URL de Vercel validada por el equipo.
-
-Las credenciales de prueba deben distribuirse mediante el documento de acceso correspondiente, evitando publicar contraseñas en el código fuente.
+Las credenciales de prueba se distribuyen mediante el documento de acceso correspondiente.
 
 ---
 
 ## 📌 Estado del proyecto
-
-El MVP incluye los componentes principales necesarios para demostrar el funcionamiento de la solución a través de una aplicación web.
 
 ### Implementado en el MVP
 
@@ -318,17 +304,20 @@ El MVP incluye los componentes principales necesarios para demostrar el funciona
 
 BA Protege+ es desarrollado por un equipo interdisciplinario en el marco de Innova Lab.
 
-Las actividades del proyecto comprenden:
+| Área | Integrantes |
+|---|---|
+| Backend | Jian Zhang y Lucía Salomé Corral |
+| Frontend | Diana Pereyra y Pablo Demartini |
+| UX/UI | Mariana Battaglia, Roberto M. Villca y Sofía Zaines |
+| QA y testing | Roxana G. Larroza e Ignacio Vidal |
 
-- Análisis funcional y definición del producto.
-- Diseño de experiencia e interfaz de usuario.
-- Desarrollo frontend.
-- Desarrollo backend.
-- Modelado y persistencia de datos.
-- Testing y aseguramiento de calidad.
-- Coordinación, planificación y documentación.
+### Dinámica de trabajo
 
-Las contribuciones, responsabilidades y evolución del trabajo del equipo se documentarán en un archivo específico de organización.
+El equipo realizó reuniones de seguimiento los martes y jueves para revisar avances, resolver bloqueos y coordinar la integración entre áreas. Los referentes de cada área comunicaban el estado de sus tareas y las dependencias con el resto del equipo.
+
+Durante el desarrollo del MVP, el seguimiento cotidiano se hizo en las reuniones y por los canales de comunicación del equipo. El tablero de Jira queda como referencia para consultar el backlog del proyecto.
+
+[Ver el backlog de BA Protege+ en Jira](https://baprotege.atlassian.net/jira/software/projects/SCRUM/boards/1/backlog)
 
 ---
 
@@ -337,9 +326,10 @@ Las contribuciones, responsabilidades y evolución del trabajo del equipo se doc
 | Documento | Contenido |
 |---|---|
 | [FUNCIONALIDADES.md](docs/FUNCIONALIDADES.md) | Alcance, flujos y comportamiento del MVP |
-| [ARQUITECTURA.md](docs/ARQUITECTURA.md) | Arquitectura implementada y propuesta Android |
-
-La documentación se complementará con el registro de decisiones técnicas, la organización del equipo y los resultados de QA.
+| [ARQUITECTURA.md](docs/ARQUITECTURA.md) | Arquitectura implementada y propuesta para Android |
+| [UX/UI](docs/UX-UI/README.md) | Diseño, flujos, wireframes y recursos visuales |
+| [QA](docs/QA/README.md) | Documentación de pruebas |
+| [Data](docs/Data/README.md) | Documentación del área de datos |
 
 ---
 
@@ -350,12 +340,10 @@ El desarrollo de BA Protege+ se organiza en repositorios que cumplen distintas f
 | Repositorio | Descripción |
 |---|---|
 | [Repositorio principal del proyecto](https://github.com/agustin-alamino97/equipo2-control-parental) | Repositorio original del equipo. Contiene los componentes del proyecto y centraliza la documentación. |
-| [Frontend desplegado en Vercel](https://github.com/PabloHD2024/BAProtege_Frontend) | Código fuente de la interfaz utilizada para la demostración web del MVP. |
+| [Frontend de la demo](https://github.com/PabloHD2024/BAProtege_Frontend) | Código fuente de la interfaz utilizada para la demostración web del MVP. |
 | [Backend desplegado en Render](https://github.com/innovalab-protege-mas-backend/protege-mas-backend) | Código fuente de la API REST utilizada por la aplicación. |
 
-Los repositorios de frontend y backend permiten gestionar sus respectivos despliegues.
-
-La integración y sincronización de cambios entre repositorios forma parte del mantenimiento del proyecto.
+**[Abrir la demo web en Vercel](https://ba-protege-frontend.vercel.app/)**
 
 ---
 
